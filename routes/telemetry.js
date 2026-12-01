@@ -7,6 +7,7 @@ const { authMiddleware } = require('../middleware/authMiddleware');
 const { validateTelemetry } = require('../middleware/inputValidator');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
+const { sanitizeDiscoveryProperties } = require('../discovery/telemetry');
 
 const CLIENT_FUNNEL_SEQUENCE = [
   'page_view',
@@ -57,6 +58,10 @@ function getWorstFunnelDrop(items = [], roleLabel = 'overall') {
 }
 
 const PUBLIC_BATCH_TYPES = new Set([
+  'discovery_search_submitted',
+  'discovery_results_shown',
+  'discovery_result_clicked',
+  'discovery_contact_intent',
   'page_view',
   'search',
   'client_api_error',
@@ -97,6 +102,9 @@ function sanitizeId(raw) {
 
 function sanitizePublicProperties(eventType, raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
+  if (eventType.startsWith('discovery_')) {
+    return sanitizeDiscoveryProperties(p);
+  }
   if (eventType === 'page_view') {
     const path = typeof p.path === 'string' ? p.path.slice(0, 500) : '';
     const page = typeof p.page === 'string' ? p.page.slice(0, 120) : '';
@@ -372,8 +380,8 @@ router.post('/track', authMiddleware, validateTelemetry, async (req, res) => {
     await TelemetryService.track(eventType, {
       userId,
       sessionId,
-      properties,
-      metadata,
+      properties: eventType.startsWith('discovery_') ? sanitizeDiscoveryProperties(properties) : properties,
+      metadata: eventType.startsWith('discovery_') ? {} : metadata,
       userAgent: req.headers['user-agent'],
       ip: req.ip,
       referrer: req.headers.referer
@@ -412,8 +420,8 @@ router.post('/batch', authMiddleware, async (req, res) => {
       return TelemetryService.track(eventType, {
         userId,
         sessionId,
-        properties,
-        metadata,
+        properties: eventType.startsWith('discovery_') ? sanitizeDiscoveryProperties(properties) : properties,
+        metadata: eventType.startsWith('discovery_') ? {} : metadata,
         userAgent: req.headers['user-agent'],
         ip: req.ip,
         referrer: req.headers.referer

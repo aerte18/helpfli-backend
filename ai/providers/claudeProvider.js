@@ -23,9 +23,10 @@ function hasClaudeKey() {
  * @param {string} systemPrompt
  * @param {Array} messages
  * @param {string} [model]
+ * @param {{maxTokens?:number,timeoutMs?:number,maxRetries?:number,temperature?:number,signal?:AbortSignal}} [options]
  * @returns {Promise<Object>}
  */
-async function callClaudeJSON(systemPrompt, messages, model) {
+async function callClaudeJSON(systemPrompt, messages, model, options = {}) {
   const Anthropic = require('@anthropic-ai/sdk');
   const apiKey = process.env.ANTHROPIC_API_KEY;
 
@@ -33,17 +34,28 @@ async function callClaudeJSON(systemPrompt, messages, model) {
     throw new Error('ANTHROPIC_API_KEY not found');
   }
 
-  const client = new Anthropic({ apiKey });
+  const maxTokens = options.maxTokens ?? 2000;
+  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 2000
+    || options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 250 || options.timeoutMs > 60000)
+    || options.maxRetries !== undefined && (!Number.isInteger(options.maxRetries) || options.maxRetries < 0 || options.maxRetries > 2)
+    || options.temperature !== undefined && (!Number.isFinite(options.temperature) || options.temperature < 0 || options.temperature > 1)) {
+    throw new Error('Invalid Claude request limits');
+  }
+  if (options.signal?.aborted) throw new Error('Claude request aborted');
+  const client = new Anthropic({ apiKey,
+    ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+    ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+  });
   const fullMessages = toAnthropicMessages(messages);
   const enhancedSystemPrompt = `${systemPrompt}${JSON_SUFFIX}`;
 
   const response = await client.messages.create({
     model: model || getSmartModel(),
-    max_tokens: 2000,
-    temperature: 0.4,
+    max_tokens: maxTokens,
+    temperature: options.temperature ?? 0.4,
     system: enhancedSystemPrompt,
     messages: fullMessages
-  });
+  }, options.signal ? { signal: options.signal } : {});
 
   const content = response.content[0];
   if (content.type !== 'text') {

@@ -63,9 +63,7 @@ const providerProfileSchema = new mongoose.Schema({
 
 // WAŻNE: Indeksy geo (2dsphere)
 providerProfileSchema.index({ location: '2dsphere' });
-providerProfileSchema.index({ userId: 1 });
 providerProfileSchema.index({ 'services.code': 1 });
-providerProfileSchema.index({ availabilityNow: 1 });
 providerProfileSchema.index({ avgRating: -1 });
 
 // Auto-update updatedAt

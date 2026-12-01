@@ -275,6 +275,8 @@ app.use(cookieParser());
 // 1) surowe body dla Stripe webhooka – przed json()
 logger.debug('🔵 About to register express.raw for /api/payments/webhook...');
 app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
+// Dedicated signed mail webhook must receive original bytes before JSON/CSRF.
+app.use('/api/discovery/email-webhook', express.raw({ type: 'application/json', limit: '128kb' }), require('./routes/discovery_email_webhook'));
 logger.debug('🔵 express.raw registered');
 
 app.use(express.json());
@@ -592,6 +594,7 @@ try {
   safeUse('/api/change-requests', safeRequire('./routes/changeRequests'), 'changeRequests');
   safeUse('/api/services', servicesRoutes, 'services');
   safeUse('/api/search', searchRoutes, 'search');
+  safeUse('/api/discovery', safeRequire('./routes/discovery'), 'discovery');
   safeUse('/api/categories', categoriesRoutes, 'categories');
   safeUse('/api/user', userStatsRoutes, 'userStats');
   safeUse('/api/ai', aiRoutes, 'ai');

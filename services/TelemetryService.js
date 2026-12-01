@@ -4,6 +4,10 @@ const User = require('../models/User');
 class TelemetryService {
   constructor() {
     this.eventTypes = {
+      DISCOVERY_SEARCH_SUBMITTED: 'discovery_search_submitted',
+      DISCOVERY_RESULTS_SHOWN: 'discovery_results_shown',
+      DISCOVERY_RESULT_CLICKED: 'discovery_result_clicked',
+      DISCOVERY_CONTACT_INTENT: 'discovery_contact_intent',
       // Page views
       PAGE_VIEW: 'page_view',
       PROVIDER_VIEW: 'provider_view',

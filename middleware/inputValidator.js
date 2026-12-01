@@ -239,7 +239,8 @@ const validateChatMessage = [
 // Walidacja telemetry
 const validateTelemetry = [
   body('eventType')
-    .isIn(['page_view', 'provider_view', 'order_view', 'search', 'filter_applied',
+    .isIn(['discovery_search_submitted', 'discovery_results_shown', 'discovery_result_clicked', 'discovery_contact_intent',
+           'page_view', 'provider_view', 'order_view', 'search', 'filter_applied',
            'category_selected', 'provider_contact', 'provider_compare', 'quote_request',
            'order_created', 'order_accepted', 'order_started', 'order_completed',
            'order_form_start', 'order_cta_click', 'order_auth_required', 'order_draft_saved',
