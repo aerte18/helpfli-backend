@@ -52,6 +52,7 @@ if (!process.env.CORS_ORIGIN && process.env.NODE_ENV !== 'production') {
 const express = require('express');
 const http = require('http');
 const cors = require('cors');
+const { API_CORS_ALLOWED_HEADERS } = require('./config/corsHeaders');
 const helmet = require('helmet');
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
@@ -229,18 +230,7 @@ const corsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: [
-    'Content-Type',
-    'Authorization',
-    'X-Guest-Id',
-    'x-guest-id',
-    'X-Requested-With',
-    'Accept',
-    'Origin',
-    'Cache-Control',
-    'Pragma',
-    'Expires',
-  ],
+  allowedHeaders: API_CORS_ALLOWED_HEADERS,
   exposedHeaders: [
     'Content-Length',
     'X-Export-Total',
