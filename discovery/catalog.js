@@ -8,6 +8,7 @@ const patterns = {
   'edukacja-korepetycje': /korepetyc|nauczyciel|lekcje jezyka/, 'rower-hulajnoga': /naprawa rower|serwis rower|naprawa hulajnog/,
   'gaz': /gazownik|instalacj.{0,8}gazow|piec gazow/, 'dezynsekcja-szkodniki': /dezynsekc|deratyzac|pluskw|karaluch/,
   'pomoc-24-7': /24\s*\/?\s*7|calodob|pogotow|awari.{0,30}(?:w nocy|nocna|weekend)/,
+  'wynajem': /\bwynaj|\bwypozycz|\bnaj(?:em|mu)\b/,
 };
 let fullCatalog;
 function expandedCategories(base) {
@@ -32,7 +33,7 @@ function expandedCategories(base) {
 function keywordPattern(label) {
   const { normalize } = require('./config');
   const words = normalize(label).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !['inne', 'oraz', 'opisz', 'problem'].includes(w));
-  return words.length ? new RegExp(words.map(w => w.slice(0, Math.max(4, w.length - 2))).join('|')) : /$a/;
+  return words.length ? new RegExp(`\\b(?:${words.map(w => w.slice(0, Math.max(4, w.length - 2))).join('|')})`) : /$a/;
 }
 function servicePattern(label) {
   const { normalize } = require('./config');
@@ -68,15 +69,19 @@ function expandedCities(warsaw) {
 function detectCategories(text, categories) {
   const { normalize } = require('./config');
   const value = ` ${normalize(text).replace(/[^a-z0-9]+/g, ' ')} `;
-  const exact = categories.filter(c => c.services?.some(s => !/^inne\b/i.test(s.label)
+  // A machine/car/tool is not evidence that the customer wants to rent it.
+  // Apply this gate only to automatic category detection: a customer's explicit
+  // manual choice of "Wynajem" can still infer its service from the item name.
+  const eligible = categories.filter(c => c.id !== 'wynajem' || patterns.wynajem.test(value));
+  const exact = eligible.filter(c => c.services?.some(s => !/^inne\b/i.test(s.label)
     && value.includes(` ${normalize(s.label).replace(/[^a-z0-9]+/g, ' ').trim()} `)));
   if (exact.length) return exact;
   if (/monta|podlac|instal|serwi|napraw|wymian/.test(value)) {
-    const specific = categories.filter(c => inferService(text, c));
+    const specific = eligible.filter(c => inferService(text, c));
     if (specific.length === 1) return specific;
   }
-  const strong = categories.filter(c => c.pattern.test(normalize(text)));
+  const strong = eligible.filter(c => c.pattern.test(normalize(text)));
   if (strong.length) return strong;
-  return categories.filter(c => inferService(text, c));
+  return eligible.filter(c => inferService(text, c));
 }
 module.exports = { expandedCategories, expandedCities, inferService, keywordPattern, detectCategories };

@@ -86,6 +86,34 @@ test('explicit whole-category search is not silently narrowed by the description
   const parsed = parseSearch({ category: 'agd-rtv', service: '*', description: 'Pralka nie działa', city: 'Warszawa' });
   expect(parsed.service).toBeNull(); expect(parsed.category.slug).toBeUndefined();
 });
+
+test('a broken machine is not silently interpreted as equipment rental', async () => {
+  const description = 'Maszyna myjaca talerze zatrzymuje sie z woda w srodku. Potrzebuje naprawy w Warszawie.';
+  const classify = jest.fn().mockResolvedValue({ category: 'agd-rtv', service: 'agd-rtv-naprawa-agd', city: 'warszawa' });
+  const response = await assist({ messages: [{ role: 'user', content: description }] }, { classify });
+  expect(classify).toHaveBeenCalledTimes(1);
+  expect(response).toMatchObject({ mode: 'model', ready: true, criteria: { category: 'agd-rtv', service: 'agd-rtv-naprawa-agd' } });
+});
+
+test.each(['Naprawa maszyny', 'Serwis samochodu', 'Naprawa narzedzi ogrodowych'])(
+  'equipment nouns alone do not imply rental: %s', description => {
+    const { detectCategories } = require('../../discovery/catalog');
+    expect(detectCategories(description, catalog().categories).map(c => c.id)).not.toContain('wynajem');
+  },
+);
+
+test('actual rental requests and explicit manual rental choices remain supported', () => {
+  expect(parseSearch({ description: 'Wynajem maszyn budowlanych', city: 'Warszawa' }).service?.id).toBe('wynajem-wynajem-maszyn-budowlanych');
+  expect(parseSearch({ description: 'Chce wypozyczyc przyczepe', city: 'Warszawa' }).category.id).toBe('wynajem');
+  expect(parseSearch({ category: 'wynajem', description: 'Maszyna budowlana', city: 'Warszawa' }).service?.id).toBe('wynajem-wynajem-maszyn-budowlanych');
+});
+
+test('category word stems do not match inside unrelated words', () => {
+  const { detectCategories } = require('../../discovery/catalog');
+  expect(detectCategories('Potrzebuje naprawy', catalog().categories).map(c => c.id)).not.toContain('prawo-biznes');
+  expect(detectCategories('Transport mebli', catalog().categories).map(c => c.id)).not.toContain('sport-rekreacja');
+  expect(detectCategories('Porada prawna', catalog().categories).map(c => c.id)).toContain('prawo-biznes');
+});
 test('a confirmed small locality does not cause a pointless paid model call for missing top-30 city ID', async () => {
   const classify = jest.fn();
   const response = await assist({ messages: [{ role: 'user', content: 'Hydraulik' }], location: { token: signLocation(town) } }, { classify });
