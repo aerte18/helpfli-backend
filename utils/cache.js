@@ -80,9 +80,22 @@ const cache = new SimpleCache();
 
 // Automatyczne czyszczenie co 10 minut
 if (typeof setInterval !== 'undefined') {
-  setInterval(() => {
+  const cleanupTimer = setInterval(() => {
     cache.cleanup();
   }, 10 * 60 * 1000);
+  cleanupTimer.unref?.();
 }
+
+// Route helpers use TTL in seconds; the underlying cache uses milliseconds.
+cache.remember = async (key, ttlSeconds, load) => {
+  const saved = cache.get(key);
+  if (saved !== null) return saved;
+  const value = await load();
+  cache.set(key, value, Math.max(1, Math.min(Number(ttlSeconds) || 300, 86400)) * 1000);
+  return value;
+};
+cache.delPrefix = prefix => {
+  for (const key of cache.cache.keys()) if (typeof key === 'string' && key.startsWith(prefix)) cache.delete(key);
+};
 
 module.exports = cache;

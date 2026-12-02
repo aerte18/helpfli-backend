@@ -24,6 +24,8 @@ const {
   buildConversationSummary,
   enrichConciergeWithMatching,
   canRunProviderMatching,
+  wantsProviders,
+  groundConciergeAvailability,
   isProviderSearchFollowUp
 } = require('./utils/orderConciergeSync');
 const { getChosenPath, setChosenPath } = require('./utils/conciergeSessionStore');
@@ -79,16 +81,12 @@ async function conciergeHandler(req, res) {
     // Pobierz lub utwórz sessionId (z requestu lub generuj nowy)
     const sessionId = parsed.sessionId || req.headers['x-session-id'] || `session_${Date.now()}_${userId}`;
     let chosenPath = parsed.chosenPath || getChosenPath(sessionId) || null;
-    const explicitPathFromClient = Boolean(parsed.chosenPath);
     const lastUserMessageEarly = (parsed.messages || []).filter((m) => m.role === 'user').pop();
-    const userMessageCountEarly = (parsed.messages || []).filter((m) => m.role === 'user').length;
+    const explicitPathFromClient = Boolean(parsed.chosenPath) || wantsProviders(lastUserMessageEarly?.content || '');
     const detectedPath = detectChosenPathFromText(lastUserMessageEarly?.content || '', chosenPath);
     if (detectedPath) {
-      const deferProviders = detectedPath === 'providers' && userMessageCountEarly < 2 && !explicitPathFromClient;
-      if (!deferProviders) {
-        chosenPath = detectedPath;
-        setChosenPath(sessionId, chosenPath);
-      }
+      chosenPath = detectedPath;
+      setChosenPath(sessionId, chosenPath);
     }
     
     // Pobierz kontekst z pamięci (ostatnie wiadomości + preferencje)
@@ -319,23 +317,6 @@ async function conciergeHandler(req, res) {
       ).catch(err => console.error('Error saving user message:', err));
     }
     
-    // Zapisz odpowiedź AI
-    if (userId && conciergeResult.reply) {
-      ConversationMemoryService.addMessage(
-        userId,
-        sessionId,
-        'assistant',
-        conciergeResult.reply,
-        conciergeResult.agent || 'concierge',
-        {
-          nextStep: conciergeResult.nextStep,
-          detectedService: conciergeResult.detectedService,
-          urgency: conciergeResult.urgency,
-          agents: Object.keys(agentPayload)
-        },
-        'concierge'
-      ).catch(err => console.error('Error saving assistant message:', err));
-    }
     
     // Aktualizuj ostatnią interakcję
     if (!userId) {
@@ -706,6 +687,13 @@ async function conciergeHandler(req, res) {
       }).catch(() => {});
     }
 
+    groundConciergeAvailability(finalResult);
+    // History must contain the same grounded reply that the user actually sees.
+    if (userId && finalResult.reply) {
+      ConversationMemoryService.addMessage(userId, sessionId, 'assistant', finalResult.reply, finalResult.agent || 'concierge', {
+        nextStep: finalResult.nextStep, detectedService: finalResult.detectedService, urgency: finalResult.urgency, agents: Object.keys(agentPayload)
+      }, 'concierge').catch(err => console.error('Error saving assistant message:', err));
+    }
     return res.json({
       ok: true,
       agent: 'concierge',

@@ -1,0 +1,27 @@
+{
+  "profile": "helpfli-external-search-20usd",
+  "pricingCheckedAt": "2026-12-02",
+  "currency": "USD",
+  "monthlyTargetUsd": 20,
+  "externalModeRequired": "ui_kit",
+  "limits": {
+    "DISCOVERY_EXTERNAL_DAILY_LIMIT": 100,
+    "DISCOVERY_EXTERNAL_MONTHLY_LIMIT": 1500,
+    "DISCOVERY_BRAVE_DAILY_LIMIT": 100,
+    "DISCOVERY_BRAVE_MONTHLY_LIMIT": 1000
+  },
+  "estimate": {
+    "googleUiKitQueryUsdPer1000": 1,
+    "googleDetailsPerSearchAssumption": 5,
+    "braveSearchUsdPer1000": 5,
+    "freeCreditsAssumedUsd": 0,
+    "estimatedMonthlyUsageUsd": 14,
+    "remainingMarginUsd": 6
+  },
+  "invoiceCapGuaranteed": false,
+  "pricingSources": [
+    "https://developers.google.com/maps/billing-and-pricing/pricing",
+    "https://developers.google.com/maps/billing-and-pricing/sku-details/places",
+    "https://api-dashboard.search.brave.com/documentation/pricing"
+  ]
+}

@@ -229,7 +229,7 @@ async function runMatchingAgent({
       },
       topProviders,
       notes: topProviders.length > 0 
-        ? ['Wszyscy wykonawcy są zweryfikowani i dostępni w Twojej okolicy']
+        ? ['To dopasowane profile Helpfli. Sprawdź odznaki weryfikacji; cenę, termin i dostępność potwierdź z wykonawcą.']
         : searchExpanded
           ? ['Poszerzyłem wyszukiwanie, ale nadal brak aktywnych profili w tej okolicy.']
           : ['Nie znaleziono wykonawców w tej lokalizacji. Spróbuj poszerzyć zakres wyszukiwania.']

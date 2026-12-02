@@ -5,7 +5,7 @@
 const WANTS_ORDER_PATTERN =
   /wystaw|utwórz|utworz|stwórz|stworz|załóż|zaloz|chc[eę]\s+(utworzyć|utworzyc)\s+zlecen|chc[eę]\s+zlecen|potwierdzam.*zlecen|utworzyć zlecenie|utworzyc zlecenie/i;
 const WANTS_PROVIDERS_PATTERN =
-  /(?:znajd[zź]|poszukaj|wyszukaj|pokaż|pokaz|szukaj).{0,40}(?:wykonawc|fachowc|hydraulik|specjalist)|znajd[zź]\s+prosz[eę]?|pokaż (mi )?(wykonawc|list)|pokaz (mi )?(wykonawc|list)|masz (już )?wynik|i jak masz|są wyniki|kto może przyjechać/i;
+  /(?:znajd[zź]|poszukaj|wyszukaj|pokaż|pokaz|szukaj|zobaczy[cć]).{0,60}(?:wykonawc|fachowc|hydraulik|specjalist|list[eę]|map[eę])|znajd[zź]\s+prosz[eę]?|pokaż (mi )?(wykonawc|list)|pokaz (mi )?(wykonawc|list)|masz (już )?wynik|i jak masz|są wyniki|kto może przyjechać/i;
 const PROVIDERS_FOLLOWUP_PATTERN =
   /i jak masz|masz wyniki|są wyniki|co znalaz|znalazłeś|znalazles|pokaż (mi )?(ich|list)|gdzie (są|sa) (ci )?wykonawc|w okolicy|w\s+okolic|jakikolwiek|jakichkolwiek|ktokolwiek|s[aą]\s+jacy|s[aą]\s+jacyś|jest ktoś|jest ktos|ktoś w pobliżu|ktos w poblizu|poszerz|szerszy obszar|dalej szukaj|\d+\s*km|w promieniu|w promieniu|nikt w|nie ma nikogo/i;
 const WANTS_PRICING_PATTERN = /cen|koszt|widełki|widełek|wycen|ile (to )?koszt|orientacyjn(e|ych) widełki/i;
@@ -24,6 +24,12 @@ const CHOSEN_PATH_MAP = {
   suggest_diy: 'diy'
 };
 
+function groundConciergeAvailability(result = {}) {
+  if (result.diagnosticFlow) return result;
+  if (result.uiPhase === 'providers') result.reply = 'Możesz teraz sprawdzić wykonawców Helpfli oraz oznaczone wyniki zewnętrzne na mapie. Termin, cenę i dostępność potwierdzi wykonawca — samo wyszukanie nie jest rezerwacją.';
+  if (result.uiPhase === 'choose_action') result.reply = 'Mam podstawowe informacje. Wybierz, czy chcesz zobaczyć wykonawców, przygotować zlecenie, sprawdzić orientacyjną cenę czy bezpieczne wskazówki. Dostępność i termin wymagają potwierdzenia przez wykonawcę.';
+  return result;
+}
 function wantsToCreateOrder(text = '') {
   return WANTS_ORDER_PATTERN.test(String(text));
 }
@@ -44,9 +50,10 @@ function detectChosenPathFromText(text = '', existingPath = null) {
   const t = String(text || '');
   if (DIY_FAILED_PATTERN.test(t)) return 'order';
   if (wantsToCreateOrder(t)) return 'order';
-  if (wantsProviders(t) || PROVIDERS_FOLLOWUP_PATTERN.test(t)) return 'providers';
+  if (wantsProviders(t)) return 'providers';
   if (wantsPricing(t)) return 'pricing';
   if (wantsDiy(t)) return 'diy';
+  if (PROVIDERS_FOLLOWUP_PATTERN.test(t)) return 'providers';
   return existingPath || null;
 }
 
@@ -372,6 +379,7 @@ function applyDisplayFieldsToDraft(draft, fallbackLocation = null) {
 }
 
 module.exports = {
+  groundConciergeAvailability,
   wantsToCreateOrder,
   wantsProviders,
   wantsPricing,
