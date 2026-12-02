@@ -16,6 +16,7 @@ const ApiRequestLog = require("../models/ApiRequestLog");
 const { withListableProviders } = require("../utils/listableProviderQuery");
 const { getPublicProviderName } = require("../utils/publicProviderName");
 const { appendSearchPriceFields, providerMatchesBudgetAnyService, providerMatchesBudgetForServices } = require("../utils/providerPriceRange");
+const { findAreaProfiles, profilesForUsers, attachProfilePoints } = require('../utils/providerSearchGeo');
 
 const router = express.Router();
 
@@ -48,6 +49,7 @@ router.get("/", validateSearch, async (req, res) => {
     verifiedOnly, 
     q, 
     availableNow,
+    instantChat,
     level,           // basic|standard|pro
     minRating,       // minimalna ocena (0-5)
     available,        // now|today|tomorrow|offline
@@ -72,9 +74,14 @@ router.get("/", validateSearch, async (req, res) => {
     console.log("🔍 SEARCH: Initial match:", match);
     
     // MVP: Geo search (priorytet nad tekstowym location)
-    const latNum = lat ? parseFloat(lat) : null;
-    const lngNum = lng ? parseFloat(lng) : null;
-    const radiusNum = radius ? parseFloat(radius) : 50;
+    const latNum = lat !== undefined ? Number(lat) : null;
+    const lngNum = lng !== undefined ? Number(lng) : null;
+    const radiusNum = Number(radius);
+    if (!Number.isFinite(radiusNum) || radiusNum < 1 || radiusNum > 500
+      || (lat !== undefined || lng !== undefined) && (typeof lat !== 'string' || typeof lng !== 'string' || !lat.trim() || !lng.trim()
+        || !Number.isFinite(latNum) || !Number.isFinite(lngNum) || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180)) {
+      return res.status(422).json({ message: 'Nieprawidłowa lokalizacja lub promień wyszukiwania.' });
+    }
 
     // --- Geo filter: bbox (prostokąt z widoku mapy) ma priorytet nad promieniem ---
     let bboxParsed = null;
@@ -84,34 +91,29 @@ router.get("/", validateSearch, async (req, res) => {
         const [swLat, swLng, neLat, neLng] = parts;
         // Bezpieczna walidacja zakresów (PL/EU – brak przejść przez antymerydian)
         if (
-          swLat >= -90 && neLat <= 90 && swLat <= neLat &&
-          swLng >= -180 && neLng <= 180 && swLng <= neLng &&
+          swLat >= -90 && neLat <= 90 && swLat < neLat &&
+          swLng >= -180 && neLng <= 180 && swLng < neLng &&
           neLat - swLat <= 30 && neLng - swLng <= 60
         ) {
           bboxParsed = { swLat, swLng, neLat, neLng };
-          match['locationCoords.lat'] = { $gte: swLat, $lte: neLat };
-          match['locationCoords.lng'] = { $gte: swLng, $lte: neLng };
         }
       }
     }
 
+    if (bbox !== undefined && !bboxParsed) return res.status(422).json({ message: 'Nieprawidłowy obszar mapy.' });
+
     let searchLocation = null;
     if (bboxParsed) {
       // Bbox wymusza filtr po prostokącie — pomijamy radius od użytkownika.
-    } else if (latNum && lngNum) {
-      // Geo search - użyj ProviderProfile jeśli dostępne
-      try {
-        const ProviderProfile = require('../models/ProviderProfile');
-        // Geo search będzie wykonany po pobraniu providerów
-        searchLocation = { lat: latNum, lng: lngNum, radius: radiusNum };
-      } catch (profileError) {
-        // Fallback: użyj locationCoords z User
-        searchLocation = { lat: latNum, lng: lngNum, radius: radiusNum };
-      }
+    } else if (latNum !== null && lngNum !== null) {
+      searchLocation = { lat: latNum, lng: lngNum, radius: radiusNum };
     } else if (location) {
       // Tekstowe wyszukiwanie po lokalizacji
       match.location = { $regex: new RegExp(location, "i") };
     }
+    const areaProfiles = bboxParsed || searchLocation ? await findAreaProfiles({ bounds: bboxParsed,
+      center: searchLocation, radiusKm: radiusNum }) : null;
+    if (areaProfiles) match._id = { $in: areaProfiles.map(p => p.userId) };
 
     // Wyszukiwanie tekstowe (q)
     const hasQ = q && q.trim();
@@ -151,10 +153,13 @@ router.get("/", validateSearch, async (req, res) => {
     // Filtr "Tylko Verified"
     const verifiedOnlyFilter = String(verifiedOnly || "").toLowerCase() === "true";
     if (verifiedOnlyFilter) {
-      match.badges = { $in: ["verified"] };
+      const verifiedProfiles = await Verification.find({ status: 'verified' }).select('user').limit(5000).maxTimeMS(3000).lean();
+      if (!match.$and) match.$and = [];
+      match.$and.push({ $or: [{ verified: true }, { badges: 'verified' }, { _id: { $in: verifiedProfiles.map(p => p.user) } }] });
     }
 
     // Filtr: wystawia fakturę VAT
+    if (instantChat === 'true') match.instantChat = true;
     if (b2b === 'true' || b2b === true) {
       if (!match.$and) match.$and = [];
       match.$and.push({ $or: [{ b2b: true }, { isB2B: true }] });
@@ -165,17 +170,19 @@ router.get("/", validateSearch, async (req, res) => {
     // external = wykonawcy akceptujący płatność poza systemem (external lub both)
     // both = tylko wykonawcy akceptujący oba typy (providerPaymentPreference === 'both')
     if (paymentType === 'system') {
-      match.$or = [
+      if (!match.$and) match.$and = [];
+      match.$and.push({ $or: [
         { providerPaymentPreference: 'system' },
         { providerPaymentPreference: 'both' },
         { providerPaymentPreference: { $exists: false } }
-      ];
+      ] });
     } else if (paymentType === 'external') {
-      match.$or = [
+      if (!match.$and) match.$and = [];
+      match.$and.push({ $or: [
         { providerPaymentPreference: 'external' },
         { providerPaymentPreference: 'both' },
         { providerPaymentPreference: { $exists: false } }
-      ];
+      ] });
     } else if (paymentType === 'both') {
       match.providerPaymentPreference = 'both';
     }
@@ -215,13 +222,13 @@ router.get("/", validateSearch, async (req, res) => {
       match._id.$in.length === 0;
     if (process.env.HIDE_DEMO_DATA !== "0" && !forceEmptyResults) {
       const demoIds = await getDemoUserIds();
-      if (demoIds.length) match._id = { $nin: demoIds };
+      if (demoIds.length) match._id = { ...(match._id || {}), $nin: demoIds };
     }
     
     const searchLimit = Math.min(Math.max(parseInt(limit, 10) || 120, 1), 300);
 
     let providers = await User.find(match)
-      .select("name level location locationCoords price priceMin priceMax priceNote servicePrices time services provider_status promo badges kyc rankingPoints providerTier isTopProvider hasHelpfliGuarantee b2b isB2B company headline bio avatar foundingProvider foundingProviderExpiresAt priorityScoreBoost commissionDiscountPercent")
+      .select("name level location locationCoords price priceMin priceMax priceNote servicePrices time services provider_status promo badges kyc rankingPoints providerTier isTopProvider hasHelpfliGuarantee b2b isB2B company headline bio avatar foundingProvider foundingProviderExpiresAt priorityScoreBoost commissionDiscountPercent verified")
       .limit(searchLimit)
       .lean();
     
@@ -262,62 +269,8 @@ router.get("/", validateSearch, async (req, res) => {
       });
     }
     
-    // MVP: Geo filtering jeśli podano lat/lng
-    if (searchLocation) {
-      try {
-        const ProviderProfile = require('../models/ProviderProfile');
-        // Pobierz ProviderProfile dla wszystkich providerów
-        const providerIds = providers.map(p => p._id);
-        const profiles = await ProviderProfile.find({ userId: { $in: providerIds } })
-          .select('userId location radius')
-          .lean();
-        
-        const profileMap = new Map(profiles.map(p => [String(p.userId), p]));
-        
-        // Filtruj providerów po odległości
-        const filteredProviders = [];
-        for (const provider of providers) {
-          const profile = profileMap.get(String(provider._id));
-          
-          if (profile && profile.location && profile.location.coordinates) {
-            // Użyj ProviderProfile location
-            const [profileLng, profileLat] = profile.location.coordinates;
-            const distance = calculateDistance(
-              searchLocation.lat,
-              searchLocation.lng,
-              profileLat,
-              profileLng
-            );
-            
-            const providerRadius = profile.radius || radiusNum;
-            if (distance <= providerRadius) {
-              provider._distance = distance; // Dodaj odległość do wyniku
-              filteredProviders.push(provider);
-            }
-          } else if (provider.locationCoords && provider.locationCoords.lat && provider.locationCoords.lng) {
-            // Fallback: użyj locationCoords z User
-            const distance = calculateDistance(
-              searchLocation.lat,
-              searchLocation.lng,
-              provider.locationCoords.lat,
-              provider.locationCoords.lng
-            );
-            
-            if (distance <= radiusNum) {
-              provider._distance = distance;
-              filteredProviders.push(provider);
-            }
-          }
-        }
-        
-        providers = filteredProviders;
-        console.log(`🔍 GEO_SEARCH: Found ${providers.length} providers within ${radiusNum}km`);
-      } catch (geoError) {
-        console.warn('⚠️ GEO_SEARCH_ERROR:', geoError.message);
-        // Fallback: kontynuuj bez geo filtrowania
-      }
-    }
-    
+    providers = attachProfilePoints(providers, areaProfiles || await profilesForUsers(providers), searchLocation);
+
     console.log("🔍 SEARCH: Found providers:", providers.length);
 
     if (hasBudgetFilter && providers.length) {
@@ -384,16 +337,8 @@ router.get("/", validateSearch, async (req, res) => {
 
         // Pobierz status weryfikacji
         const verification = await Verification.findOne({ user: p._id });
-        
-        // Generuj unikalne współrzędne dla wykonawców bez locationCoords
-        const baseLat = 52.2297; // Warszawa
-        const baseLng = 21.0122;
-        const offset = 0.01; // ~1km offset
-        
-        // Użyj ID użytkownika do generowania deterministycznego przesunięcia
-        const userId = String(p._id);
-        const latOffset = (parseInt(userId.slice(-4), 16) % 100 - 50) / 1000 * offset;
-        const lngOffset = (parseInt(userId.slice(-8, -4), 16) % 100 - 50) / 1000 * offset;
+        // No synthetic/default coordinates: use the explicit provider profile.
+
         
         // Pobierz plan subskrypcji
         const planKey = subscriptionMap.get(String(p._id)) || null;
@@ -431,15 +376,15 @@ router.get("/", validateSearch, async (req, res) => {
           displayName: publicName,
           serviceIds: (p.services || []).map((id) => String(id)),
           level: providerLevel,
-          lat: p.locationCoords?.lat || (baseLat + latOffset),
-          lng: p.locationCoords?.lng || (baseLng + lngOffset),
+          lat: p._searchPoint?.lat ?? null,
+          lng: p._searchPoint?.lng ?? null,
           location: {
-            lat: p.locationCoords?.lat || (baseLat + latOffset),
-            lng: p.locationCoords?.lng || (baseLng + lngOffset),
+            lat: p._searchPoint?.lat ?? null,
+            lng: p._searchPoint?.lng ?? null,
           },
           eta: eta,
           etaRange: etaRange, // MVP: Add ETA range
-          distance: p._distance || null, // MVP: Distance in km
+          distance: Number.isFinite(p._distance) ? p._distance : null, // MVP: Distance in km
           averageRating: Number(avg.toFixed(2)),
           ratingCount: ratings.length,
           matchedServiceName: matchedServiceNames[0] || null, // pierwsza dopasowana usługa
@@ -574,7 +519,12 @@ router.get("/", validateSearch, async (req, res) => {
 
     try {
       const campaigns = await fetchActiveCampaigns({ service: serviceParam || service, city: location });
-      const allowed = await capForUser({ campaigns, userId: req.user?._id });
+      // Sponsorship changes placement, never eligibility or the public DTO.
+      // Do not reinsert an out-of-area provider or serialize a raw User model.
+      const eligibleById = new Map(results.map(row => [String(row._id), row]));
+      const eligibleCampaigns = campaigns.filter(c => eligibleById.has(String(c.provider?._id)))
+        .map(c => ({ ...c, provider: eligibleById.get(String(c.provider._id)) }));
+      const allowed = await capForUser({ campaigns: eligibleCampaigns, userId: req.user?._id });
       let injected = injectSponsored({ list: results, campaigns: allowed });
       if (allowedServiceIdSet) {
         injected = injected.filter(providerMatchesServiceFilter);
@@ -693,20 +643,14 @@ router.get("/top", async (req, res) => {
 
     // Przygotuj dane do zwrócenia (kompatybilność z frontendem)
     const topProviders = await Promise.all(
-      rankedProviders.map(async (p) => {
+      attachProfilePoints(rankedProviders, await profilesForUsers(rankedProviders)).map(async (p) => {
         const ratings = await Rating.find({ to: p._id });
         const avg = ratings.reduce((sum, r) => sum + r.rating, 0) / (ratings.length || 1);
 
         // Pobierz status weryfikacji
         const verification = await Verification.findOne({ user: p._id });
-        
-        // Generuj unikalne współrzędne
-        const baseLat = 52.2297;
-        const baseLng = 21.0122;
-        const offset = 0.01;
-        const userId = String(p._id);
-        const latOffset = (parseInt(userId.slice(-4), 16) % 100 - 50) / 1000 * offset;
-        const lngOffset = (parseInt(userId.slice(-8, -4), 16) % 100 - 50) / 1000 * offset;
+        // No synthetic/default coordinates: use the explicit provider profile.
+
         
         // Pobierz plan subskrypcji
         const planKey = subscriptionMap.get(String(p._id)) || null;
@@ -729,11 +673,11 @@ router.get("/top", async (req, res) => {
           name: publicName,
           displayName: publicName,
           level: p.level || "basic",
-          lat: p.locationCoords?.lat || (baseLat + latOffset),
-          lng: p.locationCoords?.lng || (baseLng + lngOffset),
+          lat: p._searchPoint?.lat ?? null,
+          lng: p._searchPoint?.lng ?? null,
           location: {
-            lat: p.locationCoords?.lat || (baseLat + latOffset),
-            lng: p.locationCoords?.lng || (baseLng + lngOffset),
+            lat: p._searchPoint?.lat ?? null,
+            lng: p._searchPoint?.lng ?? null,
           },
           eta: p.time || estimateTime(p.level),
           averageRating: Number(avg.toFixed(2)),
@@ -910,7 +854,7 @@ router.get("/providers", async (req, res) => {
       match._id.$in.length === 0;
     if (process.env.HIDE_DEMO_DATA !== "0" && !catalogForceEmpty) {
       const demoIds = await getDemoIdsForCatalog();
-      if (demoIds.length) match._id = { $nin: demoIds };
+      if (demoIds.length) match._id = { ...(match._id || {}), $nin: demoIds };
     }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -934,6 +878,7 @@ router.get("/providers", async (req, res) => {
     const total = catalogBudgetActive ? providers.length : await User.countDocuments(match);
     
     const catalogMatchedServiceIds = catalogResolvedServiceDocs.map((d) => String(d._id));
+    providers = attachProfilePoints(providers, await profilesForUsers(providers));
     
     // Pobierz nazwy wszystkich usług
     const allServiceIds = [...new Set(providers.flatMap(p => p.services || []))];
@@ -947,14 +892,8 @@ router.get("/providers", async (req, res) => {
 
         // Pobierz status weryfikacji
         const verification = await Verification.findOne({ user: p._id });
-        
-        // Generuj unikalne współrzędne
-        const baseLat = 52.2297;
-        const baseLng = 21.0122;
-        const offset = 0.01;
-        const userId = String(p._id);
-        const latOffset = (parseInt(userId.slice(-4), 16) % 100 - 50) / 1000 * offset;
-        const lngOffset = (parseInt(userId.slice(-8, -4), 16) % 100 - 50) / 1000 * offset;
+        // No synthetic/default coordinates: use the explicit provider profile.
+
         
         const isOnline = p.provider_status?.isOnline === true;
         
@@ -965,11 +904,11 @@ router.get("/providers", async (req, res) => {
           name: publicName,
           displayName: publicName,
           level: p.level || "basic",
-          lat: p.locationCoords?.lat || (baseLat + latOffset),
-          lng: p.locationCoords?.lng || (baseLng + lngOffset),
+          lat: p._searchPoint?.lat ?? null,
+          lng: p._searchPoint?.lng ?? null,
           location: {
-            lat: p.locationCoords?.lat || (baseLat + latOffset),
-            lng: p.locationCoords?.lng || (baseLng + lngOffset),
+            lat: p._searchPoint?.lat ?? null,
+            lng: p._searchPoint?.lng ?? null,
           },
           eta: p.time || estimateTime(p.level),
           averageRating: Number(avg.toFixed(2)),

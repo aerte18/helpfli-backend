@@ -16,6 +16,14 @@ router.use((_req, res, next) => {
   next();
 });
 router.get('/config', (_req, res) => res.json(publicConfig()));
+router.post('/marketplace', rateLimit({ windowMs: 60000, limit: 6, standardHeaders: true, legacyHeaders: false,
+  message: { message: 'Zbyt wiele zmian obszaru. Profile Helpfli nadal są dostępne; wyniki zewnętrzne odświeżysz za chwilę.' },
+}), async (req, res) => {
+  try {
+    const { httpStatus = 200, ...body } = await require('../discovery/marketplaceSearch').marketplaceSearch(req.body);
+    return res.status(httpStatus).json(body);
+  } catch { return res.status(503).json({ message: 'Źródła zewnętrzne chwilowo nie odpowiadają. Możesz nadal przeglądać profile Helpfli.' }); }
+});
 router.post('/locations', rateLimit({ windowMs: 60000, limit: 20, standardHeaders: true, legacyHeaders: false,
   message: { message: 'Zbyt wiele zapytań o miejscowości. Spróbuj za minutę.' },
 }), async (req, res) => {

@@ -16,15 +16,20 @@ const Service = require('../../models/Service');
 const Rating = require('../../models/Rating');
 const Company = require('../../models/Company');
 const ProviderProfile = require('../../models/ProviderProfile');
+const Verification = require('../../models/Verification');
+const UserSubscription = require('../../models/UserSubscription');
+const SponsorCampaign = require('../../models/SponsorCampaign');
+const ApiRequestLog = require('../../models/ApiRequestLog');
 const { subscribe, confirm, unsubscribe, signedToken, processNext, canSend, mailConfig, CONSENT_VERSION } = require('../../discovery/subscriptions');
 const { applyDeliveryEvent } = require('../../discovery/delivery');
 const { reservePeriod, reserveExternalRequest } = require('../../discovery/quota');
 const { searchInternal } = require('../../discovery/internalSource');
 const { parseSearch } = require('../../discovery/config');
+const { findAreaProfiles, attachProfilePoints, profilesForUsers } = require('../../utils/providerSearchGeo');
 
 const originalEnv = { ...process.env };
 const dbName = `helpfli_discovery_test_${crypto.randomBytes(8).toString('hex')}`;
-const models = [Subscription, Job, Quota, Suppression, MailEvent, User, Service, Rating, Company, ProviderProfile];
+const models = [Subscription, Job, Quota, Suppression, MailEvent, User, Service, Rating, Company, ProviderProfile, Verification, UserSubscription, SponsorCampaign, ApiRequestLog];
 const address = 'local-only@example.test';
 let server;
 let captures;
@@ -249,6 +254,58 @@ test('real Mongo: retention indexes exist, while recipient suppression has no ex
   assert.equal(profileIndexes.filter(index => index.key.userId === 1).length, 1);
   assert.equal(profileIndexes.find(index => index.key.userId === 1).unique, true);
 });
+test('real Mongo/API: original Home keeps service/area/verification filters and safe sponsored DTOs', async () => {
+  const service = await Service.create({ parent_slug: 'hydraulika', slug: 'hydraulika-naprawa-wycieku', name_pl: 'Naprawa wycieku', name_en: 'Leak', description: 'Synthetic fixture' });
+  async function provider(name, point, emailDomain = 'example.test') {
+    return User.create({ name, email: `${name}@${emailDomain}`, password: 'synthetic-only', role: 'provider', isActive: true, locationCoords: point, services: [service._id], providerPaymentPreference: 'both' });
+  }
+  const point = { lat: 49.48, lng: 20.03 };
+  const near = await provider('local-provider', point);
+  const outside = await provider('far-provider', { lat: 52.3, lng: 21 });
+  await provider('hidden-demo', point, 'helpfli.test');
+  require('../../utils/demoAccounts').invalidateDemoUserIdCache();
+  await Verification.create({ user: near._id, status: 'verified' });
+  for (const [user, position] of [[near, 1], [outside, 2]]) await SponsorCampaign.create({ provider: user._id, service: '*', positions: [position], isActive: true, startAt: new Date(Date.now() - 60000), endAt: new Date(Date.now() + 60000) });
+  const express = require('express'), request = require('supertest');
+  const app = express(); app.use('/api/search', require('../../routes/search'));
+  const response = await request(app).get('/api/search').query({ bbox: '49.4,19.9,49.6,20.2', service: service.slug, verifiedOnly: 'true' });
+  assert.equal(response.status, 200); assert.equal(response.body.length, 1);
+  assert.equal(response.body[0]._id, String(near._id)); assert.equal(response.body[0]._sponsored, true);
+  assert.equal(response.body[0].verification.verified, true); assert.equal(response.body[0].lat, point.lat);
+  for (const privateKey of ['email', 'password', 'resetPasswordToken']) assert.equal(Object.hasOwn(response.body[0], privateKey), false);
+  const radius = await request(app).get('/api/search').query({ lat: point.lat, lng: point.lng, radius: 20, service: service.slug });
+  assert.equal(radius.status, 200); assert.deepEqual(radius.body.map(p => p._id), [String(near._id)]);
+  const composed = await request(app).get('/api/search').query({ q: 'nonexistent', paymentType: 'system' });
+  assert.equal(composed.status, 200); assert.deepEqual(composed.body, []);
+  for (const query of [{ bbox: 'invalid' }, { lat: 'oops', lng: '20' }, { lat: '49' }, { lat: '49', lng: '20', radius: '-1' }]) {
+    assert.equal((await request(app).get('/api/search').query(query)).status, 422);
+  }
+});
+
+test('real Mongo: integrated Home respects bounds, radius, legacy coordinates and authoritative profiles', async () => {
+  async function provider(name, point, profilePoint, radius = 50) {
+    const user = await User.create({ name, email: `${name}@example.test`, password: 'synthetic-only', role: 'provider', isActive: true,
+      ...(point ? { locationCoords: point } : {}) });
+    if (profilePoint) await ProviderProfile.create({ userId: user._id, location: { type: 'Point', coordinates: [profilePoint.lng, profilePoint.lat] }, radius });
+    return user;
+  }
+  const center = { lat: 49.4775, lng: 20.032 };
+  const legacy = await provider('legacy-real', center);
+  const nearby = await provider('profile-real', null, { lat: 49.5, lng: 20.04 });
+  await provider('schema-default', null);
+  await provider('outside-radius', null, { lat: 49.8, lng: 20.03 }, 500);
+  await provider('no-travel', null, { lat: 49.55, lng: 20.03 }, 1);
+  await provider('profile-wins', center, { lat: 52.3, lng: 21 });
+  const found = await findAreaProfiles({ center, radiusKm: 20 });
+  assert.deepEqual(new Set(found.map(p => String(p.userId))), new Set([String(legacy._id), String(nearby._id)]));
+  const users = await User.find({}).lean();
+  const attached = attachProfilePoints(users, await profilesForUsers(users));
+  assert.equal(attached.find(p => p.name === 'schema-default')._searchPoint, null);
+  assert.deepEqual(attached.find(p => p.name === 'legacy-real')._searchPoint, center);
+  const viewport = await findAreaProfiles({ bounds: { swLat: 49.7, swLng: 19.9, neLat: 49.9, neLng: 20.2 } });
+  assert.deepEqual(viewport.map(p => String(p.userId)), [String(users.find(p => p.name === 'outside-radius')._id)]);
+});
+
 test('real Mongo: expanded catalog searches another city and service without synthetic positions', async () => {
   const previous = process.env.DISCOVERY_EXPANDED_ENABLED;
   try {

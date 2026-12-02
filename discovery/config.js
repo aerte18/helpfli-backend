@@ -56,7 +56,7 @@ function parseSearch(input) {
     const selected = process.env.DISCOVERY_EXPANDED_ENABLED === '1' && readLocation(location?.token);
     if (!selected) return { error: 'Wybierz ponownie miejscowość z podpowiedzi — wybór wygasł lub jest nieprawidłowy.', code: 'location_required' };
     const radius = radiusKm === undefined ? 20 : radiusKm;
-    if (![5, 10, 20, 50, 100].includes(radius)) return { error: 'Wybierz promień od 5 do 100 km.', code: 'invalid_radius' };
+    if (!Number.isInteger(radius) || radius < 5 || radius > 100 || radius % 5) return { error: 'Wybierz promień od 5 do 100 km, co 5 km.', code: 'invalid_radius' };
     foundCity = withRadius(selected, radius);
   } else if (radiusKm !== undefined) return { error: 'Dla wyszukiwania w promieniu wybierz miejscowość z podpowiedzi.', code: 'location_required' };
   if (!foundCity) return { error: 'Wybierz miasto z listy obsługiwanych lokalizacji.', code: 'outside_pilot' };

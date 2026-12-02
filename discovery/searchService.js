@@ -22,7 +22,7 @@ function completedSource(settled) {
 async function search(input, dependencies = {}) {
   const settings = config();
   if (!settings.enabled) return { httpStatus: 503, code: 'discovery_disabled', message: 'Nowe wyszukiwanie jest obecnie wyłączone.' };
-  const parsed = parseSearch(input);
+  const parsed = (dependencies.parseSearch || parseSearch)(input);
   if (parsed.error) return { httpStatus: 422, code: parsed.code || 'invalid_search', message: parsed.error };
   const started = Date.now();
   const internal = dependencies.searchInternal || searchInternal;
