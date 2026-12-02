@@ -1,8 +1,9 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { catalog, config, normalize, parseSearch } = require('./config');
 const { detectCategories } = require('./catalog');
 const { lookupLocations, readLocation, validPoint, withRadius, distanceKm } = require('./locations');
-const { search } = require('./searchService');
+const { search, bounded } = require('./searchService');
+const { prepareUiKitNearby } = require('./uiKitSource');
 
 const notice = (status, message) => ({ status, message, businesses: [], sources: {}, resultCount: 0 });
 function resolveScope(services, query) {
@@ -45,8 +46,10 @@ async function marketplaceSearch(input, dependencies = {}) {
     || input.braveKey !== undefined && (typeof input.braveKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.braveKey))) {
     return { httpStatus: 422, ...notice('invalid', 'Nieprawidłowe kryteria wyszukiwania.') };
   }
-  const scope = resolveScope(input.services || [], input.query || '');
-  if (!scope) return notice('needs_service', 'Wybierz jedną usługę lub kategorię, aby uwzględnić wyniki zewnętrzne.');
+  const overview = !(input.services || []).length && !(input.query || '').trim();
+  if (overview && process.env.DISCOVERY_EXPANDED_ENABLED !== '1') return notice('needs_service', 'Wybierz kategorię usługi. Przegląd okolicy jest obecnie wyłączony.');
+  const scope = overview ? null : resolveScope(input.services || [], input.query || '');
+  if (!overview && !scope) return notice('needs_service', 'Wybierz jedną usługę lub kategorię, aby uwzględnić wyniki zewnętrzne.');
   const area = readArea(input);
   if (!area) return { httpStatus: 422, ...notice('invalid_area', 'Wybierz poprawny obszar w Polsce i promień od 5 do 100 km.') };
   if (area.tooWide) return notice('zoom_in', 'Przybliż mapę, aby wyszukać firmy zewnętrzne w tym obszarze.');
@@ -60,6 +63,35 @@ async function marketplaceSearch(input, dependencies = {}) {
     location = readLocation(exact[0]?.token);
   }
   if (!location) return notice('needs_location', 'Ustaw lokalizację w filtrach lub przybliż i przesuń mapę.');
+  if (overview) {
+    const settings = config();
+    const city = withRadius(area.center ? { ...location, origin: area.center, originMode: area.bounds ? 'map' : 'gps' } : location, area.radiusKm);
+    if (area.bounds) {
+      // Nearby Search accepts a circle, not a rectangle. Cover the viewport,
+      // then filter its pins against the exact applied viewport in the browser.
+      city.radiusKm = Math.ceil(Math.max(...[
+        [area.bounds.south, area.bounds.west], [area.bounds.south, area.bounds.east],
+        [area.bounds.north, area.bounds.west], [area.bounds.north, area.bounds.east],
+      ].map(([lat, lng]) => distanceKm(city.center, { lat, lng }))) * 1000) / 1000;
+      city.low = { latitude: area.bounds.south, longitude: area.bounds.west };
+      city.high = { latitude: area.bounds.north, longitude: area.bounds.east };
+    }
+    if (city.radiusKm > 50) return notice('zoom_in', 'Startowy przegląd firm obejmuje obszar do 50 km. Przybliż mapę, zmniejsz promień lub wybierz kategorię.');
+    const controller = new AbortController();
+    let external;
+    try {
+      external = await bounded(Promise.resolve().then(() => (dependencies.prepareUiKitNearby || prepareUiKitNearby)(city, { ...settings, signal: controller.signal })), settings.timeoutMs);
+    } catch { external = { status: 'unavailable', results: [] }; }
+    finally { controller.abort(); }
+    return {
+      searchId: randomUUID(), status: external.status === 'client_required' ? 'partial' : 'failed',
+      sources: { helpfli: { status: 'disabled', results: [] }, external, brave: { status: 'disabled' }, partner: { status: 'disabled' } },
+      businesses: [], resultCount: 0,
+      criteria: { mode: 'nearby', category: '', service: '', city: city.label, center: city.center,
+        radiusKm: area.radiusKm, locationAdmin: city.admin, originMode: city.originMode || 'locality' },
+      locality: { label: location.label, admin: location.admin }, areaMode: area.bounds ? 'map' : 'radius',
+    };
+  }
   const payload = { ...scope, description: input.query || '', location: { token: require('./locations').signLocation(location) }, radiusKm: area.radiusKm };
   const parsed = parseSearch(payload);
   if (parsed.error) return { httpStatus: 422, ...notice('invalid', parsed.error) };
