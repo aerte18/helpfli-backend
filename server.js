@@ -583,6 +583,7 @@ try {
   safeUse('/api/orders', ordersRoutes, 'orders');
   safeUse('/api/change-requests', safeRequire('./routes/changeRequests'), 'changeRequests');
   safeUse('/api/services', servicesRoutes, 'services');
+  safeUse('/api/social/portfolio', loadRoute('publicPortfolio', './routes/publicPortfolio'), 'publicPortfolio');
   safeUse('/api/search', searchRoutes, 'search');
   safeUse('/api/discovery', safeRequire('./routes/discovery'), 'discovery');
   safeUse('/api/categories', categoriesRoutes, 'categories');

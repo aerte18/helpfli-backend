@@ -311,44 +311,7 @@ router.post('/portfolio', authMiddleware, async (req, res) => {
 /**
  * GET /api/social/portfolio/:providerId - Pobierz portfolio wykonawcy
  */
-router.get('/portfolio/:providerId', async (req, res) => {
-  try {
-    const { providerId } = req.params;
-    const { category, service, featured, limit = 20, offset = 0 } = req.query;
-
-    // Cache key
-    const cacheKey = `portfolio:${providerId}:${category || 'all'}:${service || 'all'}:${featured || 'all'}:${limit}:${offset}`;
-    
-    const result = await remember(cacheKey, 300, async () => {
-      const query = { provider: providerId, status: 'published' };
-      if (category) query.category = category;
-      if (service) query.service = service;
-      if (featured === 'true') query.featured = true;
-
-      const items = await PortfolioItem.find(query)
-        .sort({ featured: -1, createdAt: -1 })
-        .limit(parseInt(limit))
-        .skip(parseInt(offset));
-
-      const total = await PortfolioItem.countDocuments(query);
-
-      return {
-        items,
-        total,
-        pagination: {
-          limit: parseInt(limit),
-          offset: parseInt(offset),
-          hasMore: total > parseInt(offset) + parseInt(limit)
-        }
-      };
-    });
-
-    res.json(result);
-  } catch (err) {
-    console.error('Błąd pobierania portfolio:', err);
-    res.status(500).json({ message: 'Błąd pobierania portfolio' });
-  }
-});
+router.use('/portfolio', require('./publicPortfolio'));
 
 /**
  * POST /api/social/portfolio/:itemId/like - Polub element portfolio
