@@ -37,6 +37,7 @@ function businessFromSchema(schema, { url, city, category, source = 'website' })
   return {
     source, sourceId: createHash('sha256').update(`${source}:${website.href}:${addressText}:${clean(schema.name)}`).digest('hex').slice(0, 24),
     name: clean(schema.name), website: website.href, sourceUrl: origin.href, address: addressText,
+    ...(clean(schema.description, 800) ? { description: clean(schema.description, 800), descriptionKind: 'source' } : {}),
     city: city.label, category: category.label, phone: phone(schema.telephone), position: point,
     listingType: 'business', registrationStatus: 'not_linked', verified: false,
     availabilityConfirmed: false, priceConfirmed: false, sponsored: false,

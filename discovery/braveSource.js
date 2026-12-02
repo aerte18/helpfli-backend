@@ -18,6 +18,7 @@ function normalizeBrave(data, criteria) {
     return [{
       source: 'brave', sourceId: createHash('sha256').update(url.href).digest('hex').slice(0, 24),
       name: title, sourceUrl: url.href, website: url.href, city: criteria.city.label, category: criteria.category.label,
+      ...(snippet ? { description: snippet, descriptionKind: 'search_excerpt' } : {}),
       listingType: 'web_result', registrationStatus: 'not_linked', verified: false,
       position: null, phone: null, address: null, availabilityConfirmed: false, priceConfirmed: false, sponsored: false,
       evidence: { city: !criteria.city.center || Boolean(criteria.city.region && normalize(`${title} ${snippet}`).includes(normalize(criteria.city.region))), category: criteria.category.pattern.test(normalize(`${title} ${snippet}`)) },
